@@ -9,6 +9,7 @@ post.json 형식:
   "images": ["01.jpg", "02.jpg"],
   "reply":  "링크 댓글(없으면 null)",
   "approved": true,
+  "not_before": "2026-12-01",   (선택) 이 날짜(KST) 전에는 올리지 않는다
   "note":   "내부 메모(게시되지 않음)"
 }
 
@@ -20,10 +21,11 @@ post.json 형식:
 - 본문의 "쿠팡 파트너스" 안내 줄은 선택이다(필수 고지는 링크가 있는 댓글 첫 줄)
 - 본문에는 주제 태그를 달지 않는다. 본문의 첫 해시태그가 주제로 잡히므로 본문에 해시태그도 넣지 않는다
 - 쿠팡 링크 댓글에는 주제 태그 "광고" 를 자동으로 붙인다(대가성 문구를 대신하지는 않는다)
-- approved 가 true 인 글만 게시한다
+- approved 가 true 인 글만 게시한다. not_before 가 있으면 그 날짜(KST)부터 게시한다
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 from dataclasses import dataclass, field
@@ -75,8 +77,28 @@ class Post:
     def reply(self) -> str:
         return self.data.get("reply") or ""
 
+    @property
+    def not_before(self) -> str:
+        return str(self.data.get("not_before") or "")
+
+    def due(self, today: dt.date) -> bool:
+        """오늘 올려도 되는 글인가. 본문이 이미 올라간 글은 남은 단계를 마저 해야 하므로 날짜를 보지 않는다."""
+        if self.state.get("media_id") or not self.not_before:
+            return True
+        day = parse_day(self.not_before)
+        return day is not None and day <= today
+
     def label(self) -> str:
         return f"{self.id} {self.data.get('area', '')} {self.data.get('store', '')}".strip()
+
+
+def parse_day(value: str) -> dt.date | None:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return None
+    try:
+        return dt.date.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def validate(post: Post) -> list[str]:
@@ -125,6 +147,8 @@ def validate(post: Post) -> list[str]:
         elif p.stat().st_size >= IMAGE_MAX_BYTES:
             errs.append(f"8MB 이상이다: {name}")
 
+    if post.not_before and parse_day(post.not_before) is None:
+        errs.append(f"not_before 는 YYYY-MM-DD 형식이다: {post.not_before}")
     for key in ("store", "area"):
         if not str(d.get(key, "")).strip():
             errs.append(f"{key} 가 비어 있다")

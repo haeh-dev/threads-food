@@ -31,7 +31,10 @@ gh workflow run coupang.yml -f mode=search -f query="검색어"
 gh run list --workflow=coupang.yml -L 1      # 실행 ID 확인
 gh run view <ID> --log                        # ===COUPANG_RESULT_BEGIN=== 사이 JSON
 ```
-- 후보를 보여 주고 사용자가 고르면 `mode=link -f query=<상품ID>` 로 `link.coupang.com/a/...` 를 만든다.
+- **쿠팡 댓글은 묻지 않는다** — 사용자 지시(2026-11-30): 상품과 문구를 Claude 가 판단해 가장 잘 퍼질 문구로 쓰고 단다.
+  대가성 문구 첫 줄, 이모지 없음, 짧은 반말, 안 써 본 상품을 후기처럼 쓰지 않기는 그대로 지킨다.
+  맡은 것은 쿠팡 댓글뿐이다. 본문과 게시(예약) 승인은 지금처럼 받는다.
+- 상품을 정하면 `mode=link -f query=<상품ID>` 로 `link.coupang.com/a/...` 를 만든다.
 - 검색 API 는 호출 제한이 빡빡하다. 글 한 편에 한두 번만.
 - 맛집 글에 어울리는 순서: 그 가게가 파는 밀키트·택배 > 비슷한 메뉴 밀키트 > 지역 특산물 > 사용자가 실제로 쓰는 주방도구.
 - 써 보지 않은 상품을 후기처럼 쓰지 않는다.
@@ -65,6 +68,7 @@ python scripts/validate_queue.py --show NNNN
 ```
 미리보기를 사용자에게 보여 주고 **승인받은 글만** `"approved": true` 로 바꿔 커밋·push 한다.
 승인 없이 approved 를 true 로 두지 않는다(게시는 사용자 이름으로 공개되는 일이다).
+"내일 예약"처럼 날짜가 정해진 글은 `"not_before": "YYYY-MM-DD"`(KST)를 넣는다. 그날 전의 예약 실행은 건너뛴다.
 push 하면 `validate.yml` 이 같은 검사를 돌린다. `validate_queue.py` 로 남은 일수를 알려 준다.
 
 ## 일상 대화 글 (사용자 지시 2026-11-26)

@@ -24,7 +24,8 @@ def show(post) -> None:
             print(f"    {line}")
     topic = reply_topic(post.reply) or "없음"
     print(f"\n  본문 {threads_len(post.text)}자(주제 태그 없음) / 댓글 {threads_len(post.reply)}자(주제 태그: {topic})"
-          f" / 승인 {'예' if post.approved else '아니오'}")
+          f" / 승인 {'예' if post.approved else '아니오'}"
+          f"{f' / {post.not_before}부터 게시' if post.not_before else ''}")
 
 
 def main() -> None:
@@ -51,7 +52,8 @@ def main() -> None:
     for p in posts:
         mark = "승인" if p.approved else "대기"
         partial = "  (게시됨, 댓글 재시도 대기)" if p.state.get("media_id") else ""
-        print(f"[{mark}] {p.label()}  사진 {len(p.images)}장{partial}")
+        when = f"  {p.not_before}부터" if p.not_before else ""
+        print(f"[{mark}] {p.label()}  사진 {len(p.images)}장{when}{partial}")
         for e in p.errors:
             print(f"    ! {e}")
         bad += bool(p.errors)

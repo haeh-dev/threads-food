@@ -78,10 +78,16 @@ def main() -> None:
     a = ap.parse_args()
 
     posts = load_queue()
-    ready = [p for p in posts if p.approved]
+    approved = [p for p in posts if p.approved]
+    today = dt.datetime.now(KST).date()
+    # 날짜 형식이 틀린 글은 건너뛰지 않고 아래 오류 검사에서 멈추게 한다.
+    ready = [p for p in approved if p.errors or p.due(today)]
+    for p in approved:
+        if p not in ready:
+            summary(f"예약일({p.not_before}) 전이라 건너뛴다: {p.label()}")
     token = os.environ.get("THREADS_ACCESS_TOKEN", "")
     if not ready:
-        summary(f"게시할 글이 없다(큐 {len(posts)}편, 승인된 글 0편). 오늘은 건너뛴다.")
+        summary(f"게시할 글이 없다(큐 {len(posts)}편, 오늘 올릴 글 0편). 오늘은 건너뛴다.")
         if a.dry_run:
             sys.exit(0 if check_token(token) else 1)
         return
@@ -97,7 +103,7 @@ def main() -> None:
         sys.exit("--repo / --ref 가 필요하다(Actions 에서는 자동으로 채워진다).")
     urls = image_urls(post, a.repo, a.ref)
 
-    summary(f"오늘의 글: {post.label()} / 사진 {len(urls)}장 / 남은 승인 글 {len(ready) - 1}편")
+    summary(f"오늘의 글: {post.label()} / 사진 {len(urls)}장 / 남은 승인 글 {len(approved) - 1}편")
 
     if a.dry_run:
         ok = True
