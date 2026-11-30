@@ -1,0 +1,17 @@
+{
+  "store": "금돼지식당",
+  "area": "서울 신당동",
+  "text": "웨이팅만 견디면 인생 고기 영접 가능한 금돼지식당.",
+  "images": [
+    "01.jpg",
+    "02.jpg",
+    "03.jpg"
+  ],
+  "reply": null,
+  "approved": true,
+  "note": "2026-11-30 사용자 지시로 바로 게시. 본문은 사용자 문장 그대로. 사진에 위치 정보 없음, 지역은 웹에서 확인한 주소 기준. 쿠팡 댓글은 따로 승인받아 reply.yml 로 단다(후보 9606204678)",
+  "media_id": "18172409122471327",
+  "posted_at": "2026-11-30T09:33:13+09:00",
+  "permalink": "https://www.threads.com/@norang_ribbon/post/DgWIEG1oGHg",
+  "id": "0005"
+}
