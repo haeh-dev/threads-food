@@ -1,28 +1,44 @@
-# 매일 큐에서 승인된 글 1편을 쓰레드에 올린다.
-# 수동 실행(workflow_dispatch)은 기본이 점검 모드다. 실제로 올리려면 dry_run 을 끈다.
+# 맛집 글(queue/)과 일상 대화 글(chat/)을 각각 하루 1편씩 올린다. 일정 규칙은 scripts/schedule_lib.py.
+# 사용자 지시(2026-12-03): 시간대는 상관없고, 빠짐없이 올라가고 몰려서 올라가지만 않으면 된다.
+#
+# GitHub 예약 실행은 하루 1~2번만 몇 시간씩 늦게 들어오고 가끔 통째로 빠진다(2026-11 실측).
+# 그래서 30분마다 예약해 두고, 들어온 실행 하나가 두 글을 함께 처리한다.
+#   1) 맛집 글: 오늘(KST) 아직 안 올렸으면 07:00 이후, 대화 글과 60분 이상 떨어뜨려 올린다.
+#   2) 대화 글: 오늘 아직 안 올렸으면 무작위 시각을 정해 올린다(맛집 글과 60분 이상 간격).
+#   실행 하나는 최대 5시간 기다린다. 새벽처럼 너무 이르면 5시간 뒤 다음 실행을 스스로 예약해 넘긴다.
+# 두 글을 한 실행(한 concurrency 그룹)이 맡으므로 서로 겹치거나 같은 날 두 번 올라가지 않는다.
+#
+# 수동 실행: 기본은 점검 모드다.
+#   dry_run 끄기            → 맛집 글 1편을 지금 바로 올린다("바로 올려줘"). 대화 글은 건드리지 않는다.
+#   dry_run 끄기 + auto 켜기 → 예약 실행과 똑같이 동작한다(다음 실행 넘기기에 쓴다).
 name: daily-post
 
 on:
   schedule:
-    - cron: "23 3 * * *"   # 매일 12:23 KST. GitHub 예약 실행은 몇 분~수십 분 늦을 수 있다.
+    - cron: "17,47 * * * *"   # 30분마다. 늦거나 빠져도 다른 실행이 받는다
   workflow_dispatch:
     inputs:
       dry_run:
         description: "게시하지 않고 점검만 하기"
         type: boolean
         default: true
+      auto:
+        description: "예약 실행처럼 일정대로(맛집·대화 글). 끄면 맛집 글 1편을 바로 올린다"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  actions: write   # 새벽 실행이 다음 실행을 예약(workflow_dispatch)할 때
 
 concurrency:
-  group: repo-write   # 맛집 글끼리 겹치지 않게. chat-post 와는 그룹이 달라 push 를 재시도한다
+  group: posting   # chat-post.yml(수동)과 같은 그룹: 한 번에 하나만 돈다
   cancel-in-progress: false
 
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
 
@@ -40,29 +56,45 @@ jobs:
           else
             echo "dry=false" >> "$GITHUB_OUTPUT"
           fi
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.auto }}" = "true" ]; then
+            echo "auto=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "auto=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "deadline=$(( $(date +%s) + 300 * 60 ))" >> "$GITHUB_OUTPUT"
 
-      - name: 게시
+      - name: 맛집 글
         env:
           THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
         run: |
-          if [ "${{ steps.mode.outputs.dry }}" = "true" ]; then
-            python scripts/publish_next.py --dry-run
-          else
-            python scripts/publish_next.py
-          fi
+          args=()
+          if [ "${{ steps.mode.outputs.dry }}" = "true" ]; then args+=(--dry-run); fi
+          if [ "${{ steps.mode.outputs.auto }}" = "true" ]; then args+=(--auto --deadline "${{ steps.mode.outputs.deadline }}"); fi
+          python scripts/publish_next.py "${args[@]}"
 
-      # 실패해도 단계별 기록(state.json)은 남겨야 같은 글이 두 번 올라가지 않는다.
+      # 맛집 글 단계가 실패해도(토큰 오류 제외 대부분은 다음 실행에서 이어 한다) 대화 글은 따로 시도한다.
+      - name: 대화 글
+        id: chat
+        if: ${{ !cancelled() && steps.mode.outputs.auto == 'true' }}
+        env:
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+        run: |
+          args=()
+          if [ "${{ steps.mode.outputs.dry }}" = "true" ]; then args+=(--dry-run); fi
+          python scripts/chat_post.py --deadline "${{ steps.mode.outputs.deadline }}" "${args[@]}"
+
+      # 실패해도 단계별 기록(state.json, chat/posted.json)은 남겨야 같은 글이 두 번 올라가지 않는다.
       - name: 기록 커밋
         if: always() && steps.mode.outputs.dry == 'false'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A queue posted
+          git add -A queue posted chat
           if git diff --cached --quiet; then
             echo "바뀐 것 없음"
             exit 0
           fi
-          msg="게시: $(cat .last_posted 2>/dev/null || echo '진행 기록')"
+          msg="게시: $(cat .last_posted 2>/dev/null || echo '대화 글·진행 기록')"
           git commit -m "$msg"
           ok=0
           for i in 1 2 3 4 5; do
@@ -70,3 +102,9 @@ jobs:
             sleep $((i * 10))
           done
           [ "$ok" = 1 ]
+
+      - name: 다음 실행 예약(새벽 실행일 때)
+        if: ${{ !cancelled() && steps.chat.outputs.chain == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run daily-post.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" -f dry_run=false -f auto=true

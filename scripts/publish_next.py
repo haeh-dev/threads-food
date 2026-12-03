@@ -2,7 +2,11 @@
 publish_next.py — 큐에서 가장 앞선 승인 글 1편을 쓰레드에 올린다. daily-post.yml 이 매일 실행한다.
 
     python scripts/publish_next.py --dry-run   # 올리지 않고 점검만(토큰, 사진 주소, 글 검사)
-    python scripts/publish_next.py             # 실제 게시
+    python scripts/publish_next.py             # 지금 바로 1편 게시("바로 올려줘"일 때, 수동 실행)
+    python scripts/publish_next.py --auto --deadline <유닉스시각>   # 예약 실행: 일정 규칙에 맞춰 게시
+
+--auto 일정 규칙(schedule_lib.py): 오늘(KST) 맛집 글이 이미 올라갔으면 건너뛴다(하루 1편).
+07:00 이후, 오늘 올라간 대화 글과 60분 이상 떨어진 시각에 올린다. 마감 안이면 기다렸다 올리고, 아니면 다음 실행에 넘긴다.
 
 사진 주소는 https://raw.githubusercontent.com/{저장소}/{커밋}/queue/{번호}/{파일} 이다.
 커밋 SHA 를 박아 두므로 캐시 때문에 엉뚱한 사진이 올라갈 일이 없다.
@@ -26,9 +30,8 @@ import sys
 import requests
 
 from queue_lib import POSTED, ROOT, load_queue, reply_topic
+from schedule_lib import KST, budget_minutes, chat_minutes, food_minutes, food_plan, hhmm, sleep_until
 from threads_api import Threads, ThreadsError
-
-KST = dt.timezone(dt.timedelta(hours=9))
 
 
 def summary(line: str) -> None:
@@ -75,6 +78,8 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     ap.add_argument("--ref", default=os.environ.get("GITHUB_SHA", ""))
+    ap.add_argument("--auto", action="store_true", help="예약 실행: 하루 1편·간격 규칙에 맞춰 올린다")
+    ap.add_argument("--deadline", type=float, default=0, help="--auto 에서 이 유닉스 시각까지 기다릴 수 있다")
     a = ap.parse_args()
 
     posts = load_queue()
@@ -104,6 +109,26 @@ def main() -> None:
     urls = image_urls(post, a.repo, a.ref)
 
     summary(f"오늘의 글: {post.label()} / 사진 {len(urls)}장 / 남은 승인 글 {len(approved) - 1}편")
+
+    # 예약 실행: 하루 1편, 대화 글과 간격. 본문이 이미 올라간 글(댓글 재시도)은 규칙과 상관없이 마저 끝낸다.
+    if a.auto and not post.state.get("media_id"):
+        now = dt.datetime.now(KST)
+        day, minute_now = now.date().isoformat(), now.hour * 60 + now.minute
+        chats = chat_minutes(day)
+        kind, t = food_plan(minute_now, budget_minutes(a.deadline), bool(food_minutes(day)), chats)
+        if kind == "done":
+            summary(f"오늘({day}) 맛집 글은 이미 올렸다. 이 글은 다음 날 올린다(하루 1편).")
+        elif kind == "late":
+            summary(f"오늘 남은 시간에 대화 글({', '.join(map(hhmm, chats))})과 간격을 둘 자리가 없다. 다음 날 올린다.")
+        elif kind == "later":
+            summary(f"{hhmm(t)} KST 이후에 올릴 수 있는데 이번 실행 마감 뒤라 다음 실행에 넘긴다.")
+        elif t > minute_now:
+            summary(f"{hhmm(t)} KST 에 올린다(지금 {hhmm(minute_now)}"
+                    + (f", 대화 글 {', '.join(map(hhmm, chats))}" if chats else "") + ").")
+        if kind != "at" and not a.dry_run:
+            return
+        if kind == "at" and t > minute_now and not a.dry_run:
+            sleep_until(day, t)
 
     if a.dry_run:
         ok = True

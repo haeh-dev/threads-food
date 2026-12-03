@@ -12,10 +12,11 @@
   → 회전 보정, 가로 1440px로 축소, 위치 정보(EXIF) 삭제, 가운데에 옅은 norang_ribbon 워터마크
   → 본문 + 쿠팡 링크 댓글 작성 → 미리보기 → 승인한 글만 queue/ 에 push
 
-[매일 12:23 KST — GitHub Actions, PC 꺼져 있어도 됨]
-queue/ 에서 가장 앞선 승인 글 1편
+[매일 — GitHub Actions, PC 꺼져 있어도 됨. 30분마다 예약, 시각은 그날 들어온 실행이 정함]
+queue/ 에서 가장 앞선 승인 글 1편(하루 1편, 07시 이후)
   → 쓰레드에 사진 + 본문 게시 → 그 글에 쿠팡 링크 댓글
   → posted/ 로 기록을 옮기고 사진 삭제. 큐가 비면 건너뜀
+  + 일상 대화 글 1편(chat/pool.json). 맛집 글과 60분 이상 떨어뜨림
 ```
 
 ## 폴더
@@ -29,7 +30,8 @@ queue/ 에서 가장 앞선 승인 글 1편
 | `scripts/publish_next.py` | 1편 게시(워크플로가 실행) |
 | `scripts/coupang_api.py` | 쿠팡 상품 검색·딥링크 |
 | `scripts/reply_to_post.py` | 이미 올라간 내 글에 답글 달기(`reply.yml` 이 실행) |
-| `chat/pool.json`, `scripts/chat_post.py` | 일상 대화 글 목록과 매일 1편 게시(`chat-post.yml`, 09~22시 무작위, 실행이 들어오면 최대 5시간 기다렸다 게시) |
+| `chat/pool.json`, `scripts/chat_post.py` | 일상 대화 글 목록과 매일 1편 게시(`daily-post.yml` 이 맛집 글과 함께 올림, `chat-post.yml` 은 수동용) |
+| `scripts/schedule_lib.py` | 하루 일정 규칙(하루 각 1편, 두 글 60분 간격, 기다리기·다음 실행 넘기기) |
 | `.github/workflows/` | 매일 게시, 규칙 검사, 쿠팡 링크, 지난 글 답글, 토큰 갱신 |
 
 ## 처음 한 번 할 설정
@@ -126,7 +128,8 @@ python scripts/coupang_api.py report --days 30 --sub-id CreatorNest --keys-file 
 
 - 큐에 있는 동안 사진과 글은 공개 저장소에서 보입니다. 위치 정보는 넣기 전에 지웁니다.
   게시 후 사진은 지우지만 git 기록에는 남습니다.
-- GitHub 예약 실행은 정시보다 늦을 수 있습니다. 게시 시각은 `daily-post.yml` 의 cron 으로 바꿉니다.
+- GitHub 예약 실행은 하루 1~2번만 몇 시간씩 늦게 들어옵니다. 그래서 30분마다 예약해 두고, 들어온 실행이 최대 5시간
+  기다렸다 올립니다. 게시 시각은 정해져 있지 않고, 빠지지 않는 것과 몰리지 않는 것을 우선합니다.
 - 공개 저장소에서 60일 동안 커밋이 없으면 예약 워크플로가 자동으로 꺼집니다. 큐가 오래 비어 있었다면
   Actions 에서 다시 켜야 합니다.
 - 멈추려면 Actions → `daily-post` → Disable workflow.

@@ -5,17 +5,17 @@ chat_post.py — 하루 한 번, 무작위 시각에 일상 대화 글(맛집·�
     python scripts/chat_post.py --check              # 목록 검사, 남은 글 수, 오늘 예정 시각
     python scripts/chat_post.py --dry-run            # 올리지 않고 오늘 고를 글·게시 시각과 토큰 점검
     python scripts/chat_post.py [--force]            # 예정 시각이 지났으면(또는 --force) 1편 게시
-    python scripts/chat_post.py --wait-max 300       # 예정 시각이 5시간 안이면 기다렸다가 게시(Actions 용)
+    python scripts/chat_post.py --deadline <유닉스시각> # 마감까지 기다렸다가 게시(daily-post.yml 이 쓴다)
 
-GitHub 예약 실행은 크게 늦거나 빠진다(2026-11-30~12-02 실측: 하루 1~2번, 새벽이나 저녁에만 들어옴).
-그래서 chat-post.yml 은 30분마다 예약해 두고, 실행이 들어오면 --wait-max 안에서 게시 시각을 정해 기다렸다가 올린다.
-  - 오늘 예정 시각이 --wait-max 안이면 그때까지 기다린다.
-  - 더 멀면 지금부터 --wait-max 안의 무작위 시각(09:00~22:00, 맛집 글 시간대 제외)을 고른다.
-  - 09:00 까지도 --wait-max 보다 멀면(새벽) --wait-max 만큼 기다린 뒤 다음 실행에 넘긴다(chain=true 출력).
-  - 예정 시각이 지났는데 아직 안 올렸으면 23:00 전까지는 바로 올린다.
+일정 규칙은 schedule_lib.py 에 있다(빠짐없이, 몰리지 않게). daily-post.yml 이 맛집 글 다음 단계로 실행한다.
+  - 오늘 예정 시각이 마감 안이면 그때까지 기다린다.
+  - 더 멀면 지금부터 마감 안의 무작위 시각(09:00~22:00)을 고른다.
+  - 09:00 까지도 마감보다 멀면(새벽) 마감까지 기다린 뒤 다음 실행에 넘긴다(chain=true 출력).
+  - 예정 시각이 지났는데 아직 안 올렸으면 그날 안에 바로 올린다.
+  - 어느 경우든 오늘 올라간 맛집 글과 GAP(60분) 이상 떨어뜨린다.
 
 - 글 목록은 chat/pool.json. "approved": true 일 때만 올린다(목록 전체를 사용자에게 한 번 승인받는다).
-- 그날의 예정 시각은 날짜로 정해지는 무작위 값이다(09:00~22:00, 맛집 글 시간대 11:30~13:30 제외).
+- 그날의 예정 시각은 날짜로 정해지는 무작위 값이다(09:00~22:00).
 - 하루 1편. 같은 글은 두 번 올리지 않는다. 전날과 다른 종류(맛집/여행)를 먼저 고른다.
 - 링크·해시태그·이모지·주제 태그는 넣지 않는다. 기록은 chat/posted.json.
 """
@@ -28,20 +28,18 @@ import json
 import os
 import random
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from queue_lib import HASHTAG_RE, URL_RE  # noqa: E402
+from schedule_lib import (KST, budget_minutes, first_free, food_minutes, hhmm,  # noqa: E402
+                          set_output, sleep_until)
 from threads_api import TEXT_LIMIT, Threads, ThreadsError, _is_emoji, threads_len  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 POOL = ROOT / "chat" / "pool.json"
 LOG = ROOT / "chat" / "posted.json"
-KST = dt.timezone(dt.timedelta(hours=9))
-WINDOW = (9 * 60, 22 * 60)              # 게시 시간대 09:00~22:00
-AVOID = (11 * 60 + 30, 13 * 60 + 30)    # 맛집 글(12:23 예약) 시간대는 피한다
-LATE_END = 23 * 60                      # 예정 시각을 놓쳤을 때 이 시각 전까지는 늦게라도 올린다
+WINDOW = (9 * 60, 22 * 60)              # 예정 시각을 고르는 시간대 09:00~22:00
 KINDS = ("맛집", "여행")   # 카페는 사용자 지시(2026-11-26)로 뺐다
 LOW_LEFT = 7
 
@@ -57,44 +55,30 @@ def summary(line: str) -> None:
 def target_minute(day: str) -> int:
     """날짜마다 정해지는 오늘의 게시 시각(자정부터 몇 분째인지)."""
     rnd = random.Random(hashlib.sha256(f"chat-{day}".encode()).hexdigest())
-    while True:
-        m = rnd.randrange(WINDOW[0], WINDOW[1])
-        if not AVOID[0] <= m < AVOID[1]:
-            return m
+    return rnd.randrange(WINDOW[0], WINDOW[1])
 
 
-def plan(day: str, minute_now: int, wait_max: int) -> tuple[str, int]:
-    """오늘 언제 올릴지 정한다. ("at", 분) / ("wait", 예정 시각) / ("chain", 넘길 시각) / ("late", 예정 시각)."""
+def plan(day: str, minute_now: int, wait_max: int, busy: list[int] = ()) -> tuple[str, int]:
+    """오늘 언제 올릴지 정한다. busy 는 오늘 올라간 맛집 글 시각들(GAP 분 이상 떨어뜨린다).
+    ("at", 분) / ("wait", 분: 다음 실행을 기다림) / ("chain", 넘길 시각) / ("late", -1: 오늘은 자리가 없음)."""
     target = target_minute(day)
-    if minute_now >= LATE_END:
-        return "late", target
-    start = AVOID[1] if AVOID[0] <= minute_now < AVOID[1] else minute_now
-    if start >= target:
-        return ("at", start) if start - minute_now <= wait_max else ("wait", start)
-    if target - minute_now <= wait_max:
-        return "at", target
-    if not wait_max:
+    if minute_now >= target:
+        cand = minute_now
+    elif target - minute_now <= wait_max:
+        cand = target
+    elif not wait_max:
         return "wait", target
-    lo, hi = max(start, WINDOW[0]), min(minute_now + wait_max, WINDOW[1])
-    cands = [m for m in range(lo, hi + 1) if not AVOID[0] <= m < AVOID[1]]
-    if cands:
-        return "at", random.Random(f"chat-early-{day}-{minute_now}").choice(cands)
-    return "chain", minute_now + wait_max
-
-
-def sleep_until(now: dt.datetime, minute: int) -> None:
-    when = now.replace(hour=minute // 60, minute=minute % 60, second=0, microsecond=0)
-    secs = (when - dt.datetime.now(KST)).total_seconds()
-    if secs > 0:
-        sys.stdout.flush()
-        time.sleep(secs)
-
-
-def set_output(name: str, value: str) -> None:
-    path = os.environ.get("GITHUB_OUTPUT")
-    if path:
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(f"{name}={value}\n")
+    else:
+        lo, hi = max(minute_now, WINDOW[0]), min(minute_now + wait_max, WINDOW[1])
+        if lo > hi:
+            return "chain", minute_now + wait_max
+        cand = random.Random(f"chat-early-{day}-{minute_now}").randint(lo, hi)
+    t = first_free(cand, list(busy))
+    if t is None:
+        return "late", -1
+    if t - minute_now > wait_max:
+        return ("chain", minute_now + wait_max) if wait_max else ("wait", t)
+    return "at", t
 
 
 def item_errors(it: dict) -> list[str]:
@@ -143,17 +127,14 @@ def pick(pool: dict, log: list[dict], day: str) -> tuple[dict | None, list[dict]
     return random.Random(f"pick-{day}").choice(cands), left
 
 
-def hhmm(m: int) -> str:
-    return f"{m // 60:02d}:{m % 60:02d}"
-
-
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="목록 검사와 남은 글 수만 보여 준다")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true", help="예정 시각을 무시하고 지금 올린다")
     ap.add_argument("--now", help="시험용 현재 시각(KST, 예: 2026-11-26T15:00)")
-    ap.add_argument("--wait-max", type=int, default=0, help="예정 시각까지 최대 몇 분 기다릴지(기본 0: 기다리지 않음)")
+    ap.add_argument("--wait-max", type=int, default=0, help="최대 몇 분 기다릴지(기본 0: 기다리지 않음)")
+    ap.add_argument("--deadline", type=float, default=0, help="이 유닉스 시각까지 기다릴 수 있다(--wait-max 대신)")
     a = ap.parse_args()
 
     now = dt.datetime.fromisoformat(a.now).replace(tzinfo=KST) if a.now else dt.datetime.now(KST)
@@ -186,28 +167,31 @@ def main() -> None:
         sys.exit(1)
 
     minute_now = now.hour * 60 + now.minute
+    wait_max = budget_minutes(a.deadline) if a.deadline else a.wait_max
     when = minute_now
     if not a.force:
-        kind, when = plan(day, minute_now, a.wait_max)
+        busy = food_minutes(day)
+        kind, when = plan(day, minute_now, wait_max, busy)
         if kind == "late":
-            summary(f"오늘 게시 시간대(~{hhmm(LATE_END)})가 지났다. 오늘은 올리지 않는다.")
+            summary(f"오늘 남은 시간에 맛집 글({', '.join(map(hhmm, busy))})과 간격을 둘 자리가 없다. 오늘은 넘긴다.")
             return
         if kind == "wait":
-            summary(f"오늘 예정 시각은 {hhmm(when)} KST, 아직 {hhmm(minute_now)} 이라 다음 실행을 기다린다.")
+            summary(f"오늘 올릴 시각은 {hhmm(when)} KST, 아직 {hhmm(minute_now)} 이라 다음 실행을 기다린다.")
             if not a.dry_run:
                 return
         elif kind == "chain":
             summary(f"지금 {hhmm(minute_now)} 은 너무 일러서 {hhmm(when)} 까지 기다린 뒤 다음 실행에 넘긴다.")
             if a.dry_run:
                 return
-            sleep_until(now, when)
+            sleep_until(day, when)
             set_output("chain", "true")
             return
         elif when > minute_now:
-            summary(f"{hhmm(when)} KST 에 올린다(지금 {hhmm(minute_now)}).")
+            summary(f"{hhmm(when)} KST 에 올린다(지금 {hhmm(minute_now)}"
+                    + (f", 맛집 글 {', '.join(map(hhmm, busy))}" if busy else "") + ").")
 
     if when > minute_now and not a.dry_run:
-        sleep_until(now, when)
+        sleep_until(day, when)
         now = dt.datetime.now(KST)
         if now.date().isoformat() != day:
             summary("기다리는 사이 날짜가 바뀌어 올리지 않는다.")

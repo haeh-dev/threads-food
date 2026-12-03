@@ -1,13 +1,8 @@
-# 하루 한 번, 무작위 시각(09~22시 KST)에 일상 대화 글 1편을 올린다.
-# GitHub 예약 실행은 하루 1~2번만 몇 시간씩 늦게 들어온다(2026-11-30~12-02 실측). 그래서 30분마다 예약해 두고,
-# 들어온 실행이 게시 시각을 정해 최대 5시간 기다렸다가 올린다. 새벽 실행은 5시간 기다린 뒤 다음 실행을 스스로 예약한다.
-# 오늘 이미 올렸으면 아무것도 하지 않는다.
-# 수동 실행은 기본이 점검 모드다. force 를 켜면 예정 시각을 무시하고 지금 올린다.
+# 대화 글을 수동으로 올릴 때만 쓴다. 매일 예약 게시는 daily-post.yml 이 맛집 글과 함께 맡는다(2026-12-03 부터).
+# 기본은 점검 모드다. force 를 켜면 예정 시각을 무시하고 지금 올린다(오늘 이미 올렸으면 올리지 않는다).
 name: chat-post
 
 on:
-  schedule:
-    - cron: "17,47 * * * *"   # 30분마다(늦거나 빠져도 다른 실행이 받는다)
   workflow_dispatch:
     inputs:
       dry_run:
@@ -21,17 +16,15 @@ on:
 
 permissions:
   contents: write
-  actions: write   # 새벽 실행이 다음 실행을 예약(workflow_dispatch)할 때
 
-# 게시 대기 중(최대 5시간)에 맛집 글 게시를 막지 않도록 daily-post 와 그룹을 나눴다. push 는 재시도로 겹침을 푼다.
 concurrency:
-  group: chat-post
+  group: posting   # daily-post.yml 과 같은 그룹: 한 번에 하나만 돈다
   cancel-in-progress: false
 
 jobs:
   post:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -59,13 +52,7 @@ jobs:
           args=()
           if [ "${{ steps.mode.outputs.dry }}" = "true" ]; then args+=(--dry-run); fi
           if [ "$FORCE" = "true" ]; then args+=(--force); fi
-          python scripts/chat_post.py --wait-max 300 "${args[@]}"
-
-      - name: 다음 실행 예약(새벽 실행일 때)
-        if: steps.post.outputs.chain == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run chat-post.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" -f dry_run=false
+          python scripts/chat_post.py "${args[@]}"
 
       - name: 기록 커밋
         if: always() && steps.mode.outputs.dry == 'false'
