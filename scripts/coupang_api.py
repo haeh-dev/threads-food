@@ -32,7 +32,7 @@ DEEPLINK_PATH = "/v2/providers/affiliate_open_api/apis/openapi/v1/deeplink"
 SEARCH_PATH = "/v2/providers/affiliate_open_api/apis/openapi/v1/products/search"
 REPORT_PATH = "/v2/providers/affiliate_open_api/apis/openapi/v1/reports"   # 시간당 500회, 매일 15:00 갱신
 REPORT_KINDS = ("clicks", "orders", "cancels", "commission")
-DEFAULT_SUB_ID = "threads"
+DEFAULT_SUB_ID = "CreatorNest"   # 쿠팡파트너스에 등록된 채널 ID(사용자 지시 2026-12-03). 11/25~12/3 링크는 미등록 값 threads 로 만들어졌다
 
 
 class CoupangError(RuntimeError):

@@ -19,8 +19,8 @@ on:
         description: "검색 결과 개수"
         default: "5"
       sub_id:
-        description: "채널 구분용 subId"
-        default: "threads"
+        description: "채널 ID(subId, 쿠팡파트너스에 등록된 값)"
+        default: "CreatorNest"
 
 permissions:
   contents: read

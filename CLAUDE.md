@@ -80,9 +80,11 @@ push 하면 `validate.yml` 이 같은 검사를 돌린다. `validate_queue.py` �
 
 ## 실적 보기
 ```
-python scripts/coupang_api.py report --days 7 [--sub-id threads] --keys-file cupang.txt
+python scripts/coupang_api.py report --days 7 [--sub-id CreatorNest] --keys-file cupang.txt
 ```
 로컬에서만 실행한다(공개 저장소라 Actions 로그가 공개된다. 코드도 Actions 에서는 거부한다). 실적은 매일 15:00 갱신.
+링크의 채널 ID(subId)는 쿠팡파트너스에 등록된 `CreatorNest` 다(사용자 지시 2026-12-03, 코드 기본값).
+2026-12-03 전 링크는 미등록 값 `threads` 로 만들어졌다. 12/3까지 threads 로 잡힌 클릭은 0회.
 2026-11-25 기준선: 최근 30일 클릭 3회(subId 없음), 주문·수익 0.
 
 ## 하지 말 것

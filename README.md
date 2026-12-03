@@ -115,10 +115,11 @@ gh workflow run daily-post.yml --repo haeh-dev/threads-food
 python scripts/coupang_api.py report --days 7 --keys-file cupang.txt
 ```
 ```powershell
-python scripts/coupang_api.py report --days 30 --sub-id threads --keys-file cupang.txt
+python scripts/coupang_api.py report --days 30 --sub-id CreatorNest --keys-file cupang.txt
 ```
 
-`--sub-id threads` 로 쓰레드에서 나온 실적만 따로 볼 수 있습니다. 키 파일은 첫 줄 Access Key, 둘째 줄 Secret Key이고
+`--sub-id CreatorNest` 로 이 채널 ID 의 실적만 따로 볼 수 있습니다. 링크는 기본으로 이 채널 ID 로 만듭니다
+(2026-12-03 전에 만든 링크는 미등록 값 `threads` 로 만들어졌습니다). 키 파일은 첫 줄 Access Key, 둘째 줄 Secret Key이고
 커밋되지 않습니다.
 
 ## 알아둘 것
