@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: repo-write   # chat-post 와 같은 그룹: 저장소에 동시에 push 하지 않게
+  group: repo-write   # 맛집 글끼리 겹치지 않게. chat-post 와는 그룹이 달라 push 를 재시도한다
   cancel-in-progress: false
 
 jobs:
@@ -64,5 +64,9 @@ jobs:
           fi
           msg="게시: $(cat .last_posted 2>/dev/null || echo '진행 기록')"
           git commit -m "$msg"
-          git pull --rebase
-          git push
+          ok=0
+          for i in 1 2 3 4 5; do
+            if git pull --rebase && git push; then ok=1; break; fi
+            sleep $((i * 10))
+          done
+          [ "$ok" = 1 ]
