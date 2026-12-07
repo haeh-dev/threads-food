@@ -34,7 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from queue_lib import HASHTAG_RE, URL_RE  # noqa: E402
 from schedule_lib import (KST, budget_minutes, first_free, food_minutes, hhmm,  # noqa: E402
                           set_output, sleep_until)
-from threads_api import TEXT_LIMIT, Threads, ThreadsError, _is_emoji, threads_len  # noqa: E402
+from threads_api import (TEXT_LIMIT, Threads, ThreadsError, _epoch, _is_emoji, post_once,  # noqa: E402
+                         threads_len)
 
 ROOT = Path(__file__).resolve().parent.parent
 POOL = ROOT / "chat" / "pool.json"
@@ -216,11 +217,18 @@ def main() -> None:
 
     api = Threads(token)
     try:
-        media_id = api.post_text(item["text"])
+        # 같은 글이 이미 올라가 있으면(실행이 끊겨 기록만 빠진 경우) 다시 올리지 않는다. 오류가 나면 확인 후 한 번 더.
+        media_id, found = post_once(lambda: api.find_recent_post(item["text"]),
+                                    lambda: api.post_text(item["text"]), summary)
         permalink = api.permalink(media_id)
     except ThreadsError as e:
         summary(f"게시 실패: {e}")
         sys.exit(1)
+    if found:
+        summary(f"같은 글이 이미 올라가 있어 다시 올리지 않고 기록만 남긴다: {media_id}")
+        e = _epoch(found.get("timestamp", ""))
+        if e:
+            now = dt.datetime.fromtimestamp(e, KST)
     log.append({"id": item["id"], "kind": item["kind"], "text": item["text"], "media_id": media_id,
                 "permalink": permalink, "posted_at": now.isoformat(timespec="seconds")})
     LOG.parent.mkdir(exist_ok=True)

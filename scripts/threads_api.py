@@ -188,6 +188,66 @@ class Threads:
         except ThreadsError:
             return ""
 
+    # ── 중복 게시 막기 ───────────────────────────────────────
+    # 2026-12-05: 게시 직후 실행이 끊겨 기록이 안 남았고, 다음 실행이 같은 글을 또 올렸다.
+    # 그래서 올리기 직전에 최근 내 글·답글을 보고, 같은 글이 있으면 다시 올리지 않는다.
+    def find_recent_post(self, text: str, within_hours: int = 72) -> dict | None:
+        """최근 within_hours 안의 내 게시물 중 본문이 같은 것(공백 차이는 무시)."""
+        want, cutoff = _norm(text), time.time() - within_hours * 3600
+        for it in self.my_threads(limit=25).get("data", []):
+            if _norm(it.get("text", "")) == want and _epoch(it.get("timestamp", "")) >= cutoff:
+                return it
+        return None
+
+    def find_my_reply(self, media_id: str, text: str) -> dict | None:
+        """media_id 글에 내가 이미 단 같은 답글. 글의 답글 목록과 내 답글 목록을 둘 다 본다."""
+        want = _norm(text)
+        try:
+            for r in self.replies(media_id):
+                if _norm(r.get("text", "")) == want:
+                    return r
+        except ThreadsError:
+            pass
+        for r in self.my_replies(limit=25):
+            parent = {str((r.get("replied_to") or {}).get("id", "")), str((r.get("root_post") or {}).get("id", ""))}
+            if str(media_id) in parent and _norm(r.get("text", "")) == want:
+                return r
+        return None
+
+
+def _norm(text: str) -> str:
+    return " ".join((text or "").split())
+
+
+def _epoch(ts: str) -> float:
+    """API 시각(예: 2026-12-05T07:01:14+0000)을 유닉스 시각으로. 못 읽으면 0."""
+    import datetime as _dt
+    for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"):
+        try:
+            return _dt.datetime.strptime(ts, fmt).timestamp()
+        except (ValueError, TypeError):
+            continue
+    return 0.0
+
+
+def post_once(find, do, log=print, retry_wait: int = 30) -> tuple[str, dict | None]:
+    """같은 글이 이미 있으면 그 ID 를, 없으면 올린 ID 를 돌려준다(두 번째 값: 찾은 기존 글).
+
+    올리다 오류가 나면 실제로는 올라갔을 수 있으니, 잠깐 기다렸다 다시 찾아보고 없을 때만 한 번 더 올린다.
+    """
+    found = find()
+    if found:
+        return str(found["id"]), found
+    try:
+        return do(), None
+    except ThreadsError as e:
+        log(f"  게시 오류, {retry_wait}초 뒤 실제로 올라갔는지 확인하고 한 번 더 시도: {e}")
+        time.sleep(retry_wait)
+        found = find()
+        if found:
+            return str(found["id"]), found
+        return do(), None
+
 
 def refresh_long_lived(token: str, timeout: int = 30) -> tuple[str, int]:
     """장기 토큰(60일)을 새로 늘린다. 발급 후 24시간이 지나야 갱신된다."""

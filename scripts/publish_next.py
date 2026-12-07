@@ -31,7 +31,13 @@ import requests
 
 from queue_lib import POSTED, ROOT, load_queue, reply_topic
 from schedule_lib import KST, budget_minutes, chat_minutes, food_minutes, food_plan, hhmm, sleep_until
-from threads_api import Threads, ThreadsError
+from threads_api import Threads, ThreadsError, _epoch, post_once
+
+
+def kst_iso(api_ts: str) -> str:
+    """API 시각을 KST ISO 문자열로. 못 읽으면 빈 문자열."""
+    e = _epoch(api_ts)
+    return dt.datetime.fromtimestamp(e, KST).isoformat(timespec="seconds") if e else ""
 
 
 def summary(line: str) -> None:
@@ -148,17 +154,24 @@ def main() -> None:
     api = Threads(token)
     try:
         if not post.state.get("media_id"):
-            post.state["media_id"] = api.post_photos(urls, post.text)  # 본문에는 주제 태그를 달지 않는다
-            post.state["posted_at"] = dt.datetime.now(KST).isoformat(timespec="seconds")
+            # 본문에는 주제 태그를 달지 않는다. 같은 본문이 이미 올라가 있으면(실행이 끊겨 기록만 빠진 경우) 다시 올리지 않는다.
+            media_id, found = post_once(lambda: api.find_recent_post(post.text),
+                                        lambda: api.post_photos(urls, post.text), summary)
+            post.state["media_id"] = media_id
+            post.state["posted_at"] = (kst_iso(found.get("timestamp", "")) if found else "") \
+                or dt.datetime.now(KST).isoformat(timespec="seconds")
             save_state(post)
-            summary(f"- 본문 게시 완료: {post.state['media_id']}")
+            summary(f"- 본문 {'은 이미 올라가 있어 다시 올리지 않음' if found else '게시 완료'}: {media_id}")
         else:
             summary(f"- 본문은 이미 게시됨({post.state['media_id']}), 남은 단계만 한다")
 
         if post.reply and not post.state.get("reply_id"):
-            post.state["reply_id"] = api.reply(post.state["media_id"], post.reply, reply_topic(post.reply))
+            mid = post.state["media_id"]
+            reply_id, found = post_once(lambda: api.find_my_reply(mid, post.reply),
+                                        lambda: api.reply(mid, post.reply, reply_topic(post.reply)), summary)
+            post.state["reply_id"] = reply_id
             save_state(post)
-            summary(f"- 댓글 게시 완료: {post.state['reply_id']}")
+            summary(f"- 댓글 {'은 이미 달려 있어 다시 달지 않음' if found else '게시 완료'}: {reply_id}")
 
         post.state["permalink"] = api.permalink(post.state["media_id"])
     except ThreadsError as e:
