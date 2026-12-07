@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}   # 대기 중에 다른 실행이 남긴 기록까지 받는다(daily-post.yml 참고)
 
       - uses: actions/setup-python@v5
         with:

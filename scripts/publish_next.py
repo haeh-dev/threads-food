@@ -25,6 +25,7 @@ import datetime as dt
 import json
 import os
 import shutil
+import subprocess
 import sys
 
 import requests
@@ -46,6 +47,16 @@ def summary(line: str) -> None:
     if path:
         with open(path, "a", encoding="utf-8") as f:
             f.write(line + "\n")
+
+
+def checked_out_sha() -> str:
+    """사진 주소에 박을 커밋. 워크플로가 최신 main 을 받으므로 GITHUB_SHA(요청 시점 커밋)가 아니라
+    실제로 받은 커밋을 쓴다. 그 사이 추가된 글의 사진은 GITHUB_SHA 에 없다."""
+    try:
+        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True)
+        return out.stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return os.environ.get("GITHUB_SHA", "")
 
 
 def image_urls(post, repo: str, ref: str) -> list[str]:
@@ -83,7 +94,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
-    ap.add_argument("--ref", default=os.environ.get("GITHUB_SHA", ""))
+    ap.add_argument("--ref", default=checked_out_sha())
     ap.add_argument("--auto", action="store_true", help="예약 실행: 하루 1편·간격 규칙에 맞춰 올린다")
     ap.add_argument("--deadline", type=float, default=0, help="--auto 에서 이 유닉스 시각까지 기다릴 수 있다")
     a = ap.parse_args()

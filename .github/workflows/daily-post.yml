@@ -40,7 +40,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
+      # 실행 요청 시점의 커밋이 아니라 지금의 main 을 받는다. 앞 실행이 끝나기를 기다린 실행이
+      # 앞 실행의 기록(대화 글·맛집 글)을 못 보고 바로 붙여 올리던 문제(2026-12-07) 때문이다.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
 
       - uses: actions/setup-python@v5
         with:
